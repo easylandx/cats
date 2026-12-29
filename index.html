@@ -166,13 +166,30 @@ async function pixabay(){
   return J(`${WORKER_URL}?v=4&type=all&page=${pages.shift()}`);
 }
 // Photos only: the Wikimedia video category mixes in old films that are not about cats
-const cont = {}; // per category: where to continue, null when finished
+// The whole list of both categories is fetched and shuffled, then details are asked for 50 at a time.
+// Without this every visit starts with the same alphabetical first 50.
+let ids = null; // null until the list is loaded
+async function list(){
+  const found = new Set();
+  await Promise.all(['Featured pictures of cats','Quality images of cats'].map(async c => {
+    let cont = {};
+    while(cont){
+      const q = new URLSearchParams({action:'query',format:'json',origin:'*',list:'categorymembers',cmtitle:'Category:'+c,cmtype:'file',cmlimit:'500',...cont});
+      const d = await J('https://commons.wikimedia.org/w/api.php?'+q);
+      d.query.categorymembers.forEach(m=>found.add(m.pageid));
+      cont = d.continue;
+    }
+  }));
+  return shuffle([...found]);
+}
 async function wikimedia(){
-  const cats = ['Featured pictures of cats','Quality images of cats'].filter(c=>cont[c]!==null);
-  const all = await Promise.allSettled(cats.map(async c => {
-    const q = new URLSearchParams({action:'query',format:'json',origin:'*',generator:'categorymembers',gcmtitle:'Category:'+c,gcmtype:'file',gcmlimit:'50',prop:'imageinfo',iiprop:'url|mime|size|extmetadata',iiurlwidth:'1920',...cont[c]});
-    const d = await J('https://commons.wikimedia.org/w/api.php?'+q);
-    cont[c] = d.continue || null;
+  ids ||= await list();
+  const batch = ids.splice(0,50);
+  if(!batch.length) return [];
+  const q = new URLSearchParams({action:'query',format:'json',origin:'*',pageids:batch.join('|'),prop:'imageinfo',iiprop:'url|mime|size|extmetadata',iiurlwidth:'1920'});
+  let d;
+  try{ d = await J('https://commons.wikimedia.org/w/api.php?'+q) }catch(e){ ids.push(...batch); throw e }
+  {
     return Object.values(d.query?.pages||{}).flatMap(p => {
       const f = p.imageinfo?.[0];
       if(!f || !/jpeg|png|gif|webp/.test(f.mime) || f.width<800) return [];
@@ -183,8 +200,7 @@ async function wikimedia(){
       if(hidden(author,about)) return [];
       return {id:'w'+p.pageid,type:'image',url:f.thumburl||f.url,sourceUrl:f.descriptionurl,author,source:'wikimedia'};
     });
-  }));
-  return all.flatMap(r=>r.value||[]);
+  }
 }
 // A photo can be in both Wikimedia categories, so check each item as it is added
 const add = items => {
@@ -192,7 +208,7 @@ const add = items => {
   for(const i of items){ if(have.has(key(i))) continue; have.add(key(i)); pool.push(i); if(mode!==3&&fits(i)&&!seen.has(key(i))) queue.splice(Math.random()*(queue.length+1)|0,0,i) }
 };
 function load(){ return filling ||= Promise.allSettled([pixabay,wikimedia].map(f=>f().then(add))).finally(()=>filling=0) }
-const more = () => pages.length>0 || Object.keys(cont).length<2 || Object.values(cont).some(Boolean);
+const more = () => pages.length>0 || !ids || ids.length>0;
 
 /* Queue */
 function fits(i){
