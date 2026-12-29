@@ -139,7 +139,10 @@ const WORKER_URL = 'https://cats.paniaguai.workers.dev/';
 const $ = id => document.getElementById(id), stage = $('stage');
 const store = { get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}} };
 const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay','Wikimedia'];
-let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image')), lock, filling, toastT;
+// Removed from the slideshow: Dmitry Makeev's hairless kitten photos on Wikimedia
+// and Bernard Gagnon's stone cat fountain spout in Kerman
+const hidden = (author,about) => (/Makeev/i.test(author) && /sph[yi]nx|hairless|peterbald/i.test(about)) || /Ganjali[ _]Khan[ _]Complex,[ _]Kerman[ _]-[ _]fountain/i.test(decodeURIComponent(about||''));
+let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image'&&!hidden(f.author,f.sourceUrl))), lock, filling, toastT;
 
 // Already shown, remembered between visits. Keyed by id because Pixabay file links change
 const key = i => i.source+':'+i.type+':'+i.id;
@@ -176,7 +179,9 @@ async function wikimedia(){
       const m = f.extmetadata||{};
       const about = [p.title, m.Categories?.value, strip(m.ImageDescription?.value)].join(' ').replace(/[_|]/g,' ').replace(/tiger cats?/gi,'tabby');
       if(BANNED.test(about)||HARM.test(about)||DOGS.test(about)) return [];
-      return {id:'w'+p.pageid,type:'image',url:f.thumburl||f.url,sourceUrl:f.descriptionurl,author:[strip(m.Artist?.value),m.LicenseShortName?.value].filter(Boolean).join(', '),source:'wikimedia'};
+      const author = [strip(m.Artist?.value),m.LicenseShortName?.value].filter(Boolean).join(', ');
+      if(hidden(author,about)) return [];
+      return {id:'w'+p.pageid,type:'image',url:f.thumburl||f.url,sourceUrl:f.descriptionurl,author,source:'wikimedia'};
     });
   }));
   return all.flatMap(r=>r.value||[]);
