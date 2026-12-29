@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Cats</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cats">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font:500 15px/1.4 system-ui,sans-serif;color:#fff8ea}
+#stage,.layer,.layer>*{position:absolute;inset:0;width:100%;height:100%}
+#stage{height:100vh;height:100dvh}
+.layer{opacity:0;transition:opacity .9s;overflow:hidden}
+.layer.on{opacity:1}
+.layer canvas{filter:blur(32px) brightness(.8) saturate(1.3);transform:scale(1.25)}
+.layer .m{object-fit:contain;pointer-events:none}
+img.m{animation:kb 9s ease-out both}
+@keyframes kb{from{transform:scale(1)}to{transform:scale(1.09) translate(var(--x),var(--y))}}
+.paused .m{animation-play-state:paused}
+#bar{position:fixed;left:0;bottom:0;height:2px;width:100%;background:rgba(255,235,190,.6);transform-origin:left;transform:scaleX(0)}
+.pill{position:fixed;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 48px);text-align:center;padding:10px 18px;border-radius:24px;background:rgba(40,28,14,.62);opacity:0;transition:opacity .35s;pointer-events:none}
+.pill.on{opacity:1}
+#toast{top:45%;font-size:18px}
+#hint{bottom:calc(28px + env(safe-area-inset-bottom))}
+#credit{top:calc(20px + env(safe-area-inset-top));font-size:13px}
+@media(prefers-reduced-motion:reduce){img.m{animation:none}}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="bar"></div>
+<div id="toast" class="pill" role="status"></div>
+<div id="credit" class="pill"></div>
+<div id="hint" class="pill">Tap to pause · Swipe to skip · Double-tap to save · Long-press to share</div>
+<script>
+const WORKER_URL = 'https://cats.paniaguai.workers.dev/';
+
+const $ = id => document.getElementById(id), stage = $('stage');
+const store = { get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}} };
+const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay','Wikimedia','Archive'];
+let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]), lock, filling, toastT;
+
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]} return a };
+const J = async u => { const r = await fetch(u,{signal:AbortSignal.timeout(9000)}); if(!r.ok) throw 0; return r.json() };
+const strip = s => new DOMParser().parseFromString(s||'','text/html').body.textContent.trim();
+const canPlay = t => !!document.createElement('video').canPlayType(t||'');
+
+/* Sources */
+async function pixabay(){
+  if(!WORKER_URL) return [];
+  return J(`${WORKER_URL}?type=all&page=${1+(Math.random()*5|0)}`);
+}
+async function wikimedia(){
+  const cats = ['Featured pictures of cats','Quality images of cats','Videos of cats'];
+  const all = await Promise.allSettled(cats.map(async (c,i) => {
+    const video = i===2;
+    const q = new URLSearchParams({action:'query',format:'json',origin:'*',generator:'categorymembers',gcmtitle:'Category:'+c,gcmtype:'file',gcmlimit:'50',prop:video?'videoinfo':'imageinfo'});
+    q.set(video?'viprop':'iiprop', video?'url|mime|derivatives|extmetadata':'url|mime|size|extmetadata');
+    if(!video) q.set('iiurlwidth','1920');
+    const d = await J('https://commons.wikimedia.org/w/api.php?'+q);
+    return Object.values(d.query?.pages||{}).flatMap(p => {
+      const f = (p.videoinfo||p.imageinfo||[])[0]; if(!f) return [];
+      let url = f.thumburl||f.url;
+      if(video){
+        const ok = (f.derivatives||[]).filter(x=>/webm|ogg|mp4/.test(x.type)&&canPlay(x.type.split(';')[0])&&+x.height<=1080).sort((a,b)=>b.height-a.height);
+        url = ok[0]?.src || (canPlay(f.mime)?f.url:null); if(!url) return [];
+      } else if(!/jpeg|png|gif|webp/.test(f.mime) || f.width<800) return [];
+      const m = f.extmetadata||{};
+      return {id:'w'+p.pageid,type:video?'video':'image',url,sourceUrl:f.descriptionurl,author:[strip(m.Artist?.value),m.LicenseShortName?.value].filter(Boolean).join(', '),source:'wikimedia'};
+    });
+  }));
+  return all.flatMap(r=>r.value||[]);
+}
+async function archive(){
+  const q = 'title:(cat OR cats OR kitten) AND mediatype:movies AND licenseurl:(*publicdomain* OR *licenses\\/by\\/*) AND item_size:[0 TO 300000000]';
+  const d = await J('https://archive.org/advancedsearch.php?'+new URLSearchParams({q,'fl[]':'identifier',rows:'60',output:'json'}));
+  const got = await Promise.allSettled(shuffle(d.response.docs).slice(0,10).map(async ({identifier:id}) => {
+    const m = await J('https://archive.org/metadata/'+id);
+    const f = m.files.filter(f=>/\.(mp4|webm)$/i.test(f.name)).sort((a,b)=>a.size-b.size)[0];
+    return f && {id:'a'+id,type:'video',url:`https://archive.org/download/${id}/${f.name.split('/').map(encodeURIComponent).join('/')}`,sourceUrl:'https://archive.org/details/'+id,author:[].concat(m.metadata.creator||[])[0]||'',source:'archive'};
+  }));
+  return got.map(r=>r.value).filter(Boolean);
+}
+async function cataas(){
+  const got = await Promise.allSettled([1,2,3,4].map(async()=>{
+    const c = await J('https://cataas.com/cat?json=true&_='+Math.random()), id = c.id||c._id;
+    const url = 'https://cataas.com/cat/'+id;
+    return {id:'c'+id,type:'image',url,sourceUrl:url,author:'',source:'cataas'};
+  }));
+  return got.map(r=>r.value).filter(Boolean);
+}
+const add = items => { const seen = new Set(pool.map(i=>i.url)); const fresh = items.filter(i=>!seen.has(i.url)); pool.push(...fresh); queue = shuffle(queue.concat(fresh.filter(fits))) };
+function load(){ return filling ||= Promise.allSettled([pixabay,wikimedia,archive].map(f=>f().then(add))).finally(()=>filling=0) }
+
+/* Queue */
+function fits(i){
+  return (mode!==1||i.type==='image') && (mode!==2||i.type==='video') && (!src||i.source===SOURCES[src].toLowerCase());
+}
+async function take(){
+  if(mode===3 && favs.length){ if(!queue.length) queue=shuffle([...favs]); return fresh(queue.shift()) }
+  if(!queue.length) queue = shuffle(pool.filter(fits));
+  if(queue.length<3 && !src && mode!==2) await cataas().then(add);
+  if(!queue.length) await load();
+  if(!queue.length){ toast('Nothing here yet'); if(!pool.length) await cataas().then(add); queue=shuffle([...pool]) }
+  return queue.shift();
+}
+// Pixabay file links expire, so saved ones are looked up again by id
+async function fresh(f){
+  if(f.source!=='pixabay'||!WORKER_URL) return f;
+  try{ return (await J(`${WORKER_URL}?type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
+}
+
+/* Layers */
+function build(item){
+  const el = document.createElement('div'), bg = document.createElement('canvas'), m = document.createElement(item.type==='video'?'video':'img');
+  el.className='layer'; bg.width=48; bg.height=48; m.className='m';
+  m.style.setProperty('--x',(Math.random()*4-2)+'%'); m.style.setProperty('--y',(Math.random()*4-2)+'%');
+  if(item.type==='video'){ m.muted=true; m.playsInline=true; m.preload='auto' } else m.alt='Cat';
+  const layer = {el,bg,m,item,bad:false};
+  m.onerror = () => { layer.bad=true; if(cur===layer) go(1) };
+  m.onended = () => { if(cur===layer) go(1) };
+  m.src=item.url; el.append(bg,m);
+  return layer;
+}
+function paint(l){
+  const w=l.m.videoWidth||l.m.naturalWidth, h=l.m.videoHeight||l.m.naturalHeight;
+  if(w) { const s=Math.max(48/w,48/h); l.bg.getContext('2d').drawImage(l.m,(48-w*s)/2,(48-h*s)/2,w*s,h*s) }
+}
+let busy=false;
+async function go(dir){
+  if(busy) return; busy=true;
+  try{
+    let layer;
+    if(dir<0){ if(at<1) return; layer=build(hist[--at]) }
+    else if(at<hist.length-1) layer=build(hist[++at]);
+    else {
+      layer = nxt || build(await take()); nxt=null;
+      hist.push(layer.item); if(hist.length>60) hist.shift(); at=hist.length-1;
+    }
+    const old=cur; cur=layer; elapsed=stall=0; $('credit').classList.remove('on');
+    stage.append(layer.el); layer.el.offsetWidth; layer.el.classList.add('on');
+    if(old){ old.el.classList.remove('on'); old.m.pause?.(); setTimeout(()=>{old.el.remove(); old.m.removeAttribute('src'); old.m.load?.()},950) }
+    if(layer.m.play){ layer.m.muted=muted; if(!paused) play(layer.m) }
+    if(layer.bad) setTimeout(()=>go(1),300);
+    else if(at===hist.length-1) take().then(i=>{ if(i&&!nxt) nxt=build(i) });
+  } finally { busy=false }
+}
+const play = v => v.play().catch(()=>{ v.muted=muted=true; v.play().catch(()=>{}) });
+
+function tick(t){
+  const dt=Math.min((t-last)/1000,.25); last=t;
+  if(cur && !paused && !document.hidden){
+    const v = cur.item.type==='video', m=cur.m; let p=0;
+    paint(cur);
+    if(v){
+      const max=Math.min(m.duration||35,35); p=m.currentTime/max;
+      stall = m.currentTime===elapsed ? stall+dt : 0; elapsed=m.currentTime;
+    } else if(m.complete&&m.naturalWidth){ elapsed+=dt; p=elapsed/8 } else stall+=dt;
+    $('bar').style.transform=`scaleX(${Math.min(p,1)})`;
+    if(p>=1||stall>10) go(1);
+  }
+  requestAnimationFrame(tick);
+}
+
+/* Actions */
+function toast(s){ const t=$('toast'); t.textContent=s; t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('on'),800) }
+async function wake(){ try{ if(!paused&&!document.hidden) lock=await navigator.wakeLock?.request('screen') }catch{} }
+function pause(){
+  paused=!paused; document.body.classList.toggle('paused',paused); toast(paused?'Paused':'Playing');
+  const i=cur?.item; if(i){ $('credit').textContent=[i.author,i.source].filter(Boolean).join(' via ') }
+  $('credit').classList.toggle('on',paused);
+  if(cur?.m.play) paused?cur.m.pause():play(cur.m);
+  paused?lock?.release():wake();
+}
+function save(){
+  const i=cur?.item; if(!i) return;
+  if(!favs.some(f=>f.url===i.url)){ favs.push(i); store.set('cats-favs',favs) }
+  toast('♥ Saved');
+}
+async function share(){
+  const url=cur?.item.sourceUrl; if(!url) return;
+  try{
+    if(navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({title:'Cats',url});
+    else { await navigator.clipboard.writeText(url); toast('Link Copied') }
+  }catch(e){ if(e.name!=='AbortError') toast('Could not share') }
+}
+function reset(){ queue=[]; nxt=null; hist=hist.slice(0,at+1); go(1) }
+function cycleMode(){
+  mode=(mode+1)%4;
+  if(mode===3&&!favs.length){ mode=0; toast('No favorites yet') } else toast(['All Media','Photos Only','Videos Only','Favorites'][mode]);
+  reset();
+}
+function cycleSource(){
+  if(mode===3) return toast('Favorites use all sources');
+  src=(src+1)%4;
+  if(src===1&&!WORKER_URL) src=2;
+  toast(src?SOURCES[src]+' Only':'All Sources'); reset();
+}
+function mute(){ muted=!muted; if(cur?.m.play) cur.m.muted=muted; toast(muted?'Muted':'Sound On') }
+
+/* Gestures */
+const pts=new Map(); let start, fingers=0, held=false, holdT, tapT, lastTap=0, wheelT=0;
+addEventListener('pointerdown',e=>{
+  if(e.button) return;
+  pts.set(e.pointerId,e); fingers=Math.max(fingers,pts.size);
+  if(pts.size===1){ start={x:e.clientX,y:e.clientY}; held=false; holdT=setTimeout(()=>{held=true; toast('Release to share')},500) }
+  else clearTimeout(holdT);
+});
+addEventListener('pointermove',e=>{ if(pts.has(e.pointerId)&&start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>12) clearTimeout(holdT) });
+addEventListener('pointercancel',e=>{ pts.delete(e.pointerId); clearTimeout(holdT); if(!pts.size) fingers=0 });
+addEventListener('pointerup',e=>{
+  if(!pts.delete(e.pointerId)||pts.size) return;
+  clearTimeout(holdT);
+  const dx=e.clientX-start.x, dy=e.clientY-start.y, n=fingers; fingers=0;
+  if(n>1) return mute();
+  if(Math.max(Math.abs(dx),Math.abs(dy))>50){
+    if(Math.abs(dx)>Math.abs(dy)) go(dx<0?1:-1); else dy<0?cycleMode():cycleSource();
+  } else if(Math.hypot(dx,dy)<=12){
+    if(held) return share();
+    if(Date.now()-lastTap<280){ clearTimeout(tapT); lastTap=0; save() }
+    else { lastTap=Date.now(); tapT=setTimeout(pause,280) }
+  }
+});
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('wheel',e=>{ if(Date.now()-wheelT>600&&Math.abs(e.deltaY)>10){ wheelT=Date.now(); go(e.deltaY>0?1:-1) } },{passive:true});
+addEventListener('keydown',e=>{
+  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey) return;
+  const k=e.key.toLowerCase();
+  const map={arrowright:()=>go(1),arrowleft:()=>go(-1),' ':pause,s:save,f:save,c:share,v:cycleMode,tab:cycleMode,q:cycleSource,m:mute,
+    enter:()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()};
+  if(map[k]){ e.preventDefault(); map[k]() }
+});
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ wake(); if(cur?.m.play&&!paused) play(cur.m) } });
+
+/* Install: icon and manifest generated here to stay single-file */
+(()=>{
+  const icon = size => { const c=document.createElement('canvas'); c.width=c.height=size; const x=c.getContext('2d');
+    x.fillStyle='#f6c65b'; x.fillRect(0,0,size,size); x.font=size*.66+'px system-ui'; x.textAlign='center'; x.textBaseline='middle'; x.fillText('🐱',size/2,size*.54); return c.toDataURL() };
+  const link=(rel,href)=>document.head.append(Object.assign(document.createElement('link'),{rel,href}));
+  const big=icon(512), here=location.href.split(/[?#]/)[0];
+  link('icon',icon(64)); link('apple-touch-icon',icon(180));
+  link('manifest','data:application/manifest+json,'+encodeURIComponent(JSON.stringify({name:'Cats',short_name:'Cats',start_url:here,scope:new URL('.',here).href,display:'fullscreen',background_color:'#000000',theme_color:'#000000',icons:[{src:big,sizes:'512x512',type:'image/png'},{src:icon(192),sizes:'192x192',type:'image/png'}]})));
+})();
+
+if(!store.get('cats-seen')){ $('hint').classList.add('on'); store.set('cats-seen',1); setTimeout(()=>$('hint').classList.remove('on'),4000) }
+
+/* Start: show a Cataas cat at once while the other sources load */
+(async()=>{ load(); await cataas().then(add); if(!pool.length) await load(); await go(1); wake(); requestAnimationFrame(tick) })();
+</script>
+</body>
+</html>
