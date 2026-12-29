@@ -44,8 +44,12 @@ export default {
     };
     try {
       const kinds = type === 'all' ? ['image', 'video'] : [type];
-      const res = json((await Promise.all(kinds.map(get))).flat());
-      ctx.waitUntil(caches.default.put(key, res.clone()));
+      // One kind can run out of pages before the other: keep the one that answers
+      const done = await Promise.allSettled(kinds.map(get));
+      const ok = done.filter(d => d.status === 'fulfilled');
+      if (!ok.length) throw done[0].reason;
+      const res = json(ok.flatMap(d => d.value));
+      if (ok.length === kinds.length) ctx.waitUntil(caches.default.put(key, res.clone()));
       return res;
     } catch (e) { return json({ error: e.message }, 502); }
   }
