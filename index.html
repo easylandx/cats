@@ -112,9 +112,11 @@ const HARM = /\b(dead|death|died|dying|kill\w*|blood\w*|injur\w*|wound\w*|hurt|h
 // Real house cats only: no big cats, drawings, animation or AI
 const BANNED = /\b(tigers?|lions?|leopards?|cheetahs?|jaguars?|panthers?|lynx|animat\w*|cartoons?|comics?|anime|illustrat\w*|drawings?|paintings?|clip ?art|3d render\w*|cgi|ai[ -]generated|midjourney|stable diffusion)\b/i;
 let pages = shuffle([1,2,3,4,5]);
+// No dogs
+const DOGS = /\b(dogs?|doggy|doggie|pupp(y|ies)|pups?|canines?|hounds?|terriers?|retrievers?|spaniels?|poodles?|bulldogs?|labradors?|chihuahuas?|dachshunds?|beagles?|pugs?|husky|huskies|corgis?|rottweilers?|dobermann?s?|dalmatians?|german shepherds?|perros?|cachorros?|chiens?|hunde?|welpen?)\b/i;
 async function pixabay(){
   if(!WORKER_URL || !pages.length) return [];
-  return J(`${WORKER_URL}?v=3&type=all&page=${pages.shift()}`);
+  return J(`${WORKER_URL}?v=4&type=all&page=${pages.shift()}`);
 }
 // Photos only: the Wikimedia video category mixes in old films that are not about cats
 const cont = {}; // per category: where to continue, null when finished
@@ -129,7 +131,7 @@ async function wikimedia(){
       if(!f || !/jpeg|png|gif|webp/.test(f.mime) || f.width<800) return [];
       const m = f.extmetadata||{};
       const about = [p.title, m.Categories?.value, strip(m.ImageDescription?.value)].join(' ').replace(/[_|]/g,' ').replace(/tiger cats?/gi,'tabby');
-      if(BANNED.test(about)||HARM.test(about)) return [];
+      if(BANNED.test(about)||HARM.test(about)||DOGS.test(about)) return [];
       return {id:'w'+p.pageid,type:'image',url:f.thumburl||f.url,sourceUrl:f.descriptionurl,author:[strip(m.Artist?.value),m.LicenseShortName?.value].filter(Boolean).join(', '),source:'wikimedia'};
     });
   }));
@@ -170,7 +172,7 @@ async function take(){
 // Pixabay file links expire, so saved ones are looked up again by id
 async function fresh(f){
   if(f.source!=='pixabay'||!WORKER_URL) return f;
-  try{ return (await J(`${WORKER_URL}?v=3&type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
+  try{ return (await J(`${WORKER_URL}?v=4&type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
 }
 
 /* Layers */
