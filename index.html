@@ -12,7 +12,7 @@
 <meta property="og:title" content="Cats">
 <meta property="og:description" content="Just cats, full screen.">
 <meta property="og:url" content="https://easylandx.github.io/cats/">
-<meta property="og:image" content="https://easylandx.github.io/cats/og.png">
+<meta property="og:image" content="https://easylandx.github.io/cats/og.png?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -38,7 +38,17 @@ img.m{animation:kb 9s ease-out both}
 .pill.on{opacity:1}
 #toast{top:45%;font-size:18px}
 #hint{bottom:calc(28px + env(safe-area-inset-bottom))}
-#credit{top:calc(20px + env(safe-area-inset-top));font-size:13px}
+#credit{top:calc(20px + env(safe-area-inset-top));font-size:13px;z-index:1;color:inherit;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;cursor:pointer}
+#credit.on{pointer-events:auto}
+#info{position:fixed;z-index:2;right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,235,190,.6);background:rgba(40,28,14,.62);color:#fff8ea;font:italic 700 22px/1 Georgia,serif;cursor:pointer}
+#hint{bottom:calc(72px + env(safe-area-inset-bottom))}
+#help{margin:auto;width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:22px;border:0;border-radius:20px;background:#fff3d1;color:#3b2a10;touch-action:pan-y;overscroll-behavior:contain}
+#help::backdrop{background:rgba(120,82,20,.45)}
+#help h1{font-size:22px;outline:none}
+#help h2{font-size:15px;margin:16px 0 6px;color:#a35400}
+#help dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px}
+#help dt{font-weight:700}
+#help button{display:block;width:100%;margin-top:20px;padding:12px;border:0;border-radius:14px;background:#f6b73c;color:#3b2a10;font:700 16px system-ui,sans-serif;cursor:pointer}
 @media(prefers-reduced-motion:reduce){img.m{animation:none}}
 </style>
 </head>
@@ -46,8 +56,39 @@ img.m{animation:kb 9s ease-out both}
 <div id="stage"></div>
 <div id="bar"></div>
 <div id="toast" class="pill" role="status"></div>
-<div id="credit" class="pill"></div>
+<a id="credit" class="pill" target="_blank" rel="noopener noreferrer"></a>
 <div id="hint" class="pill">Tap to pause · Swipe to skip · Double-tap to save · Long-press to share</div>
+<button id="info" type="button" aria-label="Help">i</button>
+<dialog id="help" aria-labelledby="help-title">
+<h1 id="help-title" tabindex="-1" autofocus>How Cats works</h1>
+<p>Cat photos and videos, full screen, one after another. Photos stay for 8 seconds, videos for up to 35.</p>
+<h2>Touch and mouse</h2>
+<dl>
+<dt>Tap</dt><dd>Pause or play</dd>
+<dt>Swipe left / right</dt><dd>Next or previous</dd>
+<dt>Swipe up</dt><dd>All, photos, videos or favorites</dd>
+<dt>Swipe down</dt><dd>Change source</dd>
+<dt>Double-tap</dt><dd>Save to favorites</dd>
+<dt>Long-press</dt><dd>Share or copy the link</dd>
+<dt>Two-finger tap</dt><dd>Sound on or off</dd>
+<dt>Mouse wheel</dt><dd>Next or previous</dd>
+</dl>
+<h2>Keyboard</h2>
+<dl>
+<dt>← →</dt><dd>Previous or next</dd>
+<dt>Space</dt><dd>Pause or play</dd>
+<dt>S or F</dt><dd>Save to favorites</dd>
+<dt>C</dt><dd>Share or copy the link</dd>
+<dt>V or Tab</dt><dd>All, photos, videos or favorites</dd>
+<dt>Q</dt><dd>Change source</dd>
+<dt>M</dt><dd>Sound on or off</dd>
+<dt>Enter</dt><dd>Full screen</dd>
+</dl>
+<h2>Sources</h2>
+<p>The name at the top says where each cat comes from. Tap it to open the original page.</p>
+<p>Favorites are saved in this browser, on this device.</p>
+<form method="dialog"><button>Got it</button></form>
+</dialog>
 <script>
 const WORKER_URL = 'https://cats.paniaguai.workers.dev/';
 
@@ -153,7 +194,7 @@ async function go(dir){
       layer = nxt || build(await take()); nxt=null;
       hist.push(layer.item); if(hist.length>60) hist.shift(); at=hist.length-1;
     }
-    const old=cur; cur=layer; elapsed=stall=0; $('credit').classList.remove('on');
+    const old=cur; cur=layer; elapsed=stall=0; credit(layer.item);
     stage.append(layer.el); layer.el.offsetWidth; layer.el.classList.add('on');
     if(old){ old.el.classList.remove('on'); old.m.pause?.(); setTimeout(()=>{old.el.remove(); old.m.removeAttribute('src'); old.m.load?.()},950) }
     if(layer.m.play){ layer.m.muted=muted; if(!paused) play(layer.m) }
@@ -161,6 +202,15 @@ async function go(dir){
     else if(at===hist.length-1) take().then(i=>{ if(i&&!nxt) nxt=build(i) });
   } finally { busy=false }
 }
+// Source of what is on screen: always visible, opens the original page
+function credit(i){
+  const a=$('credit');
+  a.textContent=[i.author,i.source].filter(Boolean).join(' via ')+' ↗';
+  if(/^https?:/.test(i.sourceUrl)) a.href=i.sourceUrl; else a.removeAttribute('href');
+  a.classList.add('on');
+}
+// Opening the source pauses, so the same cat is still there on return
+for(const ev of ['click','auxclick']) $('credit').addEventListener(ev,()=>{ if(!paused) pause() });
 const play = v => v.play().catch(()=>{ v.muted=muted=true; v.play().catch(()=>{}) });
 
 function tick(t){
@@ -183,8 +233,6 @@ function toast(s){ const t=$('toast'); t.textContent=s; t.classList.add('on'); c
 async function wake(){ try{ if(!paused&&!document.hidden) lock=await navigator.wakeLock?.request('screen') }catch{} }
 function pause(){
   paused=!paused; document.body.classList.toggle('paused',paused); toast(paused?'Paused':'Playing');
-  const i=cur?.item; if(i){ $('credit').textContent=[i.author,i.source].filter(Boolean).join(' via ') }
-  $('credit').classList.toggle('on',paused);
   if(cur?.m.play) paused?cur.m.pause():play(cur.m);
   paused?lock?.release():wake();
 }
@@ -214,10 +262,17 @@ function cycleSource(){
 }
 function mute(){ muted=!muted; if(cur?.m.play) cur.m.muted=muted; toast(muted?'Muted':'Sound On') }
 
+/* Help */
+let resume=false;
+$('info').addEventListener('click',()=>{ resume=!paused; if(resume) pause(); $('toast').classList.remove('on'); $('hint').classList.remove('on'); $('help').showModal() });
+$('help').addEventListener('close',()=>{ if(resume&&paused) pause() });
+$('help').addEventListener('click',e=>{ if(e.target===$('help')){ const b=$('help').getBoundingClientRect(); if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom) $('help').close() } });
+const ui = e => $('help').open || e.target.closest?.('#credit,#info,#help');
+
 /* Gestures */
 const pts=new Map(); let start, fingers=0, held=false, holdT, tapT, lastTap=0, wheelT=0;
 addEventListener('pointerdown',e=>{
-  if(e.button) return;
+  if(e.button||ui(e)) return;
   pts.set(e.pointerId,e); fingers=Math.max(fingers,pts.size);
   if(pts.size===1){ start={x:e.clientX,y:e.clientY}; held=false; holdT=setTimeout(()=>{held=true; toast('Release to share')},500) }
   else clearTimeout(holdT);
@@ -237,10 +292,12 @@ addEventListener('pointerup',e=>{
     else { lastTap=Date.now(); tapT=setTimeout(pause,280) }
   }
 });
-addEventListener('contextmenu',e=>e.preventDefault());
-addEventListener('wheel',e=>{ if(Date.now()-wheelT>600&&Math.abs(e.deltaY)>10){ wheelT=Date.now(); go(e.deltaY>0?1:-1) } },{passive:true});
+addEventListener('contextmenu',e=>{ if(!ui(e)) e.preventDefault() });
+addEventListener('wheel',e=>{ if(!$('help').open&&Date.now()-wheelT>600&&Math.abs(e.deltaY)>10){ wheelT=Date.now(); go(e.deltaY>0?1:-1) } },{passive:true});
 addEventListener('keydown',e=>{
   if(e.repeat||e.ctrlKey||e.metaKey||e.altKey) return;
+  if($('help').open) return;
+  if(['credit','info'].includes(e.target.id)&&['Enter',' ','Tab'].includes(e.key)) return;
   const k=e.key.toLowerCase();
   const map={arrowright:()=>go(1),arrowleft:()=>go(-1),' ':pause,s:save,f:save,c:share,v:cycleMode,tab:cycleMode,q:cycleSource,m:mute,
     enter:()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()};
