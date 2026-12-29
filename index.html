@@ -142,7 +142,9 @@ const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay',
 // Removed from the slideshow: Dmitry Makeev's hairless kitten photos on Wikimedia
 // and Bernard Gagnon's stone cat fountain spout in Kerman
 const hidden = (author,about) => (/Makeev/i.test(author) && /sph[yi]nx|hairless|peterbald/i.test(about)) || /Ganjali[ _]Khan[ _]Complex,[ _]Kerman[ _]-[ _]fountain/i.test(decodeURIComponent(about||''));
-let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image'&&!hidden(f.author,f.sourceUrl))), lock, filling, toastT;
+// ctribeiro's Pixabay videos: banana pieces drawn over the kittens
+const blocked = i => i.source==='pixabay' && i.type==='video' && /^ctribeiro$/i.test(i.author);
+let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>!blocked(f)).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image'&&!hidden(f.author,f.sourceUrl))), lock, filling, toastT;
 
 // Already shown, remembered between visits. Keyed by id because Pixabay file links change
 const key = i => i.source+':'+i.type+':'+i.id;
@@ -205,7 +207,7 @@ async function wikimedia(){
 // A photo can be in both Wikimedia categories, so check each item as it is added
 const add = items => {
   const have = new Set(pool.map(key));
-  for(const i of items){ if(have.has(key(i))) continue; have.add(key(i)); pool.push(i); if(mode!==3&&fits(i)&&!seen.has(key(i))) queue.splice(Math.random()*(queue.length+1)|0,0,i) }
+  for(const i of items){ if(blocked(i)||have.has(key(i))) continue; have.add(key(i)); pool.push(i); if(mode!==3&&fits(i)&&!seen.has(key(i))) queue.splice(Math.random()*(queue.length+1)|0,0,i) }
 };
 function load(){ return filling ||= Promise.allSettled([pixabay,wikimedia].map(f=>f().then(add))).finally(()=>filling=0) }
 const more = () => pages.length>0 || !ids || ids.length>0;
