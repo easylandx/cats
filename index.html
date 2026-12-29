@@ -4,6 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Cats</title>
+<meta name="description" content="Just cats, full screen.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Cats">
+<meta property="og:description" content="Just cats, full screen.">
+<meta property="og:url" content="https://easylandx.github.io/cats/">
+<meta property="og:image" content="https://easylandx.github.io/cats/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -236,15 +248,7 @@ addEventListener('keydown',e=>{
 });
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ wake(); if(cur?.m.play&&!paused) play(cur.m) } });
 
-/* Install: icon and manifest generated here to stay single-file */
-(()=>{
-  const icon = size => { const c=document.createElement('canvas'); c.width=c.height=size; const x=c.getContext('2d');
-    x.fillStyle='#f6c65b'; x.fillRect(0,0,size,size); x.font=size*.66+'px system-ui'; x.textAlign='center'; x.textBaseline='middle'; x.fillText('🐱',size/2,size*.54); return c.toDataURL() };
-  const link=(rel,href)=>document.head.append(Object.assign(document.createElement('link'),{rel,href}));
-  const big=icon(512), here=location.href.split(/[?#]/)[0];
-  link('icon',icon(64)); link('apple-touch-icon',icon(180));
-  link('manifest','data:application/manifest+json,'+encodeURIComponent(JSON.stringify({name:'Cats',short_name:'Cats',start_url:here,scope:new URL('.',here).href,display:'fullscreen',background_color:'#000000',theme_color:'#000000',icons:[{src:big,sizes:'512x512',type:'image/png'},{src:icon(192),sizes:'192x192',type:'image/png'}]})));
-})();
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 if(!store.get('cats-seen')){ $('hint').classList.add('on'); store.set('cats-seen',1); setTimeout(()=>$('hint').classList.remove('on'),4000) }
 
