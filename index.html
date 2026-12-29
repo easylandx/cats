@@ -40,7 +40,7 @@ img.m{animation:kb 9s ease-out both}
 #hint{bottom:calc(28px + env(safe-area-inset-bottom))}
 #credit{top:calc(20px + env(safe-area-inset-top));font-size:13px;z-index:1;color:inherit;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;cursor:pointer}
 #credit.on{pointer-events:auto}
-#info{position:fixed;z-index:2;right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,235,190,.6);background:rgba(40,28,14,.62);color:#fff8ea;font:italic 700 22px/1 Georgia,serif;cursor:pointer}
+#info{position:fixed;z-index:2;right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));width:52px;height:52px;border-radius:50%;border:2px solid #fff3d1;background:#f6b73c;color:#3b2a10;box-shadow:0 2px 10px rgba(0,0,0,.45);font:italic 700 22px/1 Georgia,serif;cursor:pointer}
 #hint{bottom:calc(72px + env(safe-area-inset-bottom))}
 #help{margin:auto;width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:22px;border:0;border-radius:20px;background:#fff3d1;color:#3b2a10;touch-action:pan-y;overscroll-behavior:contain}
 #help::backdrop{background:rgba(120,82,20,.45)}
@@ -94,60 +94,41 @@ const WORKER_URL = 'https://cats.paniaguai.workers.dev/';
 
 const $ = id => document.getElementById(id), stage = $('stage');
 const store = { get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}} };
-const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay','Wikimedia','Archive'];
-let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]), lock, filling, toastT;
+const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay','Wikimedia'];
+let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image')), lock, filling, toastT;
 
 const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]} return a };
 const J = async u => { const r = await fetch(u,{signal:AbortSignal.timeout(9000)}); if(!r.ok) throw 0; return r.json() };
 const strip = s => new DOMParser().parseFromString(s||'','text/html').body.textContent.trim();
-const canPlay = t => !!document.createElement('video').canPlayType(t||'');
 
 /* Sources */
+// Nothing violent or showing a hurt or sick animal
+const HARM = /\b(dead|death|died|dying|kill\w*|blood\w*|injur\w*|wound\w*|hurt|harm\w*|abus\w*|cruel\w*|tortur\w*|violen\w*|fight\w*|attack\w*|hunt\w*|prey|carcass|corpse|skeleton|skull|taxiderm\w*|mumm\w*|surgery|sick|ill|illness|disease\w*|infect\w*|tumou?r|amputa\w*|amputee|one[ -]eyed|three[ -]legged|trapped|caged|euthan\w*|roadkill|weapon|gun|knife|horror|zombie)\b/i;
+// Real house cats only: no big cats, drawings, animation or AI
+const BANNED = /\b(tigers?|lions?|leopards?|cheetahs?|jaguars?|panthers?|lynx|animat\w*|cartoons?|comics?|anime|illustrat\w*|drawings?|paintings?|clip ?art|3d render\w*|cgi|ai[ -]generated|midjourney|stable diffusion)\b/i;
 async function pixabay(){
   if(!WORKER_URL) return [];
-  return J(`${WORKER_URL}?type=all&page=${1+(Math.random()*5|0)}`);
+  return J(`${WORKER_URL}?v=3&type=all&page=${1+(Math.random()*5|0)}`);
 }
+// Photos only: the Wikimedia video category mixes in old films that are not about cats
 async function wikimedia(){
-  const cats = ['Featured pictures of cats','Quality images of cats','Videos of cats'];
-  const all = await Promise.allSettled(cats.map(async (c,i) => {
-    const video = i===2;
-    const q = new URLSearchParams({action:'query',format:'json',origin:'*',generator:'categorymembers',gcmtitle:'Category:'+c,gcmtype:'file',gcmlimit:'50',prop:video?'videoinfo':'imageinfo'});
-    q.set(video?'viprop':'iiprop', video?'url|mime|derivatives|extmetadata':'url|mime|size|extmetadata');
-    if(!video) q.set('iiurlwidth','1920');
+  const cats = ['Featured pictures of cats','Quality images of cats'];
+  const all = await Promise.allSettled(cats.map(async c => {
+    const q = new URLSearchParams({action:'query',format:'json',origin:'*',generator:'categorymembers',gcmtitle:'Category:'+c,gcmtype:'file',gcmlimit:'50',prop:'imageinfo',iiprop:'url|mime|size|extmetadata',iiurlwidth:'1920'});
     const d = await J('https://commons.wikimedia.org/w/api.php?'+q);
     return Object.values(d.query?.pages||{}).flatMap(p => {
-      const f = (p.videoinfo||p.imageinfo||[])[0]; if(!f) return [];
-      let url = f.thumburl||f.url;
-      if(video){
-        const ok = (f.derivatives||[]).filter(x=>/webm|ogg|mp4/.test(x.type)&&canPlay(x.type.split(';')[0])&&+x.height<=1080).sort((a,b)=>b.height-a.height);
-        url = ok[0]?.src || (canPlay(f.mime)?f.url:null); if(!url) return [];
-      } else if(!/jpeg|png|gif|webp/.test(f.mime) || f.width<800) return [];
+      const f = p.imageinfo?.[0];
+      if(!f || !/jpeg|png|gif|webp/.test(f.mime) || f.width<800) return [];
       const m = f.extmetadata||{};
-      return {id:'w'+p.pageid,type:video?'video':'image',url,sourceUrl:f.descriptionurl,author:[strip(m.Artist?.value),m.LicenseShortName?.value].filter(Boolean).join(', '),source:'wikimedia'};
+      const about = [p.title, m.Categories?.value, strip(m.ImageDescription?.value)].join(' ').replace(/[_|]/g,' ').replace(/tiger cats?/gi,'tabby');
+      if(BANNED.test(about)||HARM.test(about)) return [];
+      return {id:'w'+p.pageid,type:'image',url:f.thumburl||f.url,sourceUrl:f.descriptionurl,author:[strip(m.Artist?.value),m.LicenseShortName?.value].filter(Boolean).join(', '),source:'wikimedia'};
     });
   }));
   return all.flatMap(r=>r.value||[]);
 }
-async function archive(){
-  const q = 'title:(cat OR cats OR kitten) AND mediatype:movies AND licenseurl:(*publicdomain* OR *licenses\\/by\\/*) AND item_size:[0 TO 300000000]';
-  const d = await J('https://archive.org/advancedsearch.php?'+new URLSearchParams({q,'fl[]':'identifier',rows:'60',output:'json'}));
-  const got = await Promise.allSettled(shuffle(d.response.docs).slice(0,10).map(async ({identifier:id}) => {
-    const m = await J('https://archive.org/metadata/'+id);
-    const f = m.files.filter(f=>/\.(mp4|webm)$/i.test(f.name)).sort((a,b)=>a.size-b.size)[0];
-    return f && {id:'a'+id,type:'video',url:`https://archive.org/download/${id}/${f.name.split('/').map(encodeURIComponent).join('/')}`,sourceUrl:'https://archive.org/details/'+id,author:[].concat(m.metadata.creator||[])[0]||'',source:'archive'};
-  }));
-  return got.map(r=>r.value).filter(Boolean);
-}
-async function cataas(){
-  const got = await Promise.allSettled([1,2,3,4].map(async()=>{
-    const c = await J('https://cataas.com/cat?json=true&_='+Math.random()), id = c.id||c._id;
-    const url = 'https://cataas.com/cat/'+id;
-    return {id:'c'+id,type:'image',url,sourceUrl:url,author:'',source:'cataas'};
-  }));
-  return got.map(r=>r.value).filter(Boolean);
-}
 const add = items => { const seen = new Set(pool.map(i=>i.url)); const fresh = items.filter(i=>!seen.has(i.url)); pool.push(...fresh); queue = shuffle(queue.concat(fresh.filter(fits))) };
-function load(){ return filling ||= Promise.allSettled([pixabay,wikimedia,archive].map(f=>f().then(add))).finally(()=>filling=0) }
+function load(){ return filling ||= Promise.allSettled([pixabay,wikimedia].map(f=>f().then(add))).finally(()=>filling=0) }
 
 /* Queue */
 function fits(i){
@@ -156,15 +137,14 @@ function fits(i){
 async function take(){
   if(mode===3 && favs.length){ if(!queue.length) queue=shuffle([...favs]); return fresh(queue.shift()) }
   if(!queue.length) queue = shuffle(pool.filter(fits));
-  if(queue.length<3 && !src && mode!==2) await cataas().then(add);
   if(!queue.length) await load();
-  if(!queue.length){ toast('Nothing here yet'); if(!pool.length) await cataas().then(add); queue=shuffle([...pool]) }
+  if(!queue.length){ toast('Nothing here yet'); queue=shuffle([...pool]) }
   return queue.shift();
 }
 // Pixabay file links expire, so saved ones are looked up again by id
 async function fresh(f){
   if(f.source!=='pixabay'||!WORKER_URL) return f;
-  try{ return (await J(`${WORKER_URL}?type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
+  try{ return (await J(`${WORKER_URL}?v=3&type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
 }
 
 /* Layers */
@@ -191,7 +171,8 @@ async function go(dir){
     if(dir<0){ if(at<1) return; layer=build(hist[--at]) }
     else if(at<hist.length-1) layer=build(hist[++at]);
     else {
-      layer = nxt || build(await take()); nxt=null;
+      if(!nxt){ const i=await take(); if(!i) return; nxt=build(i) }
+      layer=nxt; nxt=null;
       hist.push(layer.item); if(hist.length>60) hist.shift(); at=hist.length-1;
     }
     const old=cur; cur=layer; elapsed=stall=0; credit(layer.item);
@@ -252,11 +233,13 @@ function reset(){ queue=[]; nxt=null; hist=hist.slice(0,at+1); go(1) }
 function cycleMode(){
   mode=(mode+1)%4;
   if(mode===3&&!favs.length){ mode=0; toast('No favorites yet') } else toast(['All Media','Photos Only','Videos Only','Favorites'][mode]);
+  if(mode===2) src=0;
   reset();
 }
 function cycleSource(){
+  if(mode===2) return toast('Videos come from Pixabay');
   if(mode===3) return toast('Favorites use all sources');
-  src=(src+1)%4;
+  src=(src+1)%3;
   if(src===1&&!WORKER_URL) src=2;
   toast(src?SOURCES[src]+' Only':'All Sources'); reset();
 }
@@ -309,8 +292,8 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch
 
 if(!store.get('cats-seen')){ $('hint').classList.add('on'); store.set('cats-seen',1); setTimeout(()=>$('hint').classList.remove('on'),4000) }
 
-/* Start: show a Cataas cat at once while the other sources load */
-(async()=>{ load(); await cataas().then(add); if(!pool.length) await load(); await go(1); wake(); requestAnimationFrame(tick) })();
+/* Start: show a cat as soon as the first source answers */
+(async()=>{ const all=load(); while(!pool.length && filling) await Promise.race([all, new Promise(r=>setTimeout(r,200))]); await go(1); wake(); requestAnimationFrame(tick) })();
 </script>
 </body>
 </html>
