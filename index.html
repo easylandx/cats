@@ -97,6 +97,11 @@ const store = { get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch
 const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay','Wikimedia'];
 let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image')), lock, filling, toastT;
 
+// Already shown, remembered between visits. Keyed by id because Pixabay file links change
+const key = i => i.source+':'+i.type+':'+i.id;
+let seen = new Set(store.get('cats-shown',[]));
+const remember = i => { seen.delete(key(i)); seen.add(key(i)); if(seen.size>3000) seen.delete(seen.values().next().value); store.set('cats-shown',[...seen]) };
+
 const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]} return a };
 const J = async u => { const r = await fetch(u,{signal:AbortSignal.timeout(9000)}); if(!r.ok) throw 0; return r.json() };
 const strip = s => new DOMParser().parseFromString(s||'','text/html').body.textContent.trim();
@@ -106,16 +111,19 @@ const strip = s => new DOMParser().parseFromString(s||'','text/html').body.textC
 const HARM = /\b(dead|death|died|dying|kill\w*|blood\w*|injur\w*|wound\w*|hurt|harm\w*|abus\w*|cruel\w*|tortur\w*|violen\w*|fight\w*|attack\w*|hunt\w*|prey|carcass|corpse|skeleton|skull|taxiderm\w*|mumm\w*|surgery|sick|ill|illness|disease\w*|infect\w*|tumou?r|amputa\w*|amputee|one[ -]eyed|three[ -]legged|trapped|caged|euthan\w*|roadkill|weapon|gun|knife|horror|zombie)\b/i;
 // Real house cats only: no big cats, drawings, animation or AI
 const BANNED = /\b(tigers?|lions?|leopards?|cheetahs?|jaguars?|panthers?|lynx|animat\w*|cartoons?|comics?|anime|illustrat\w*|drawings?|paintings?|clip ?art|3d render\w*|cgi|ai[ -]generated|midjourney|stable diffusion)\b/i;
+let pages = shuffle([1,2,3,4,5]);
 async function pixabay(){
-  if(!WORKER_URL) return [];
-  return J(`${WORKER_URL}?v=3&type=all&page=${1+(Math.random()*5|0)}`);
+  if(!WORKER_URL || !pages.length) return [];
+  return J(`${WORKER_URL}?v=3&type=all&page=${pages.shift()}`);
 }
 // Photos only: the Wikimedia video category mixes in old films that are not about cats
+const cont = {}; // per category: where to continue, null when finished
 async function wikimedia(){
-  const cats = ['Featured pictures of cats','Quality images of cats'];
+  const cats = ['Featured pictures of cats','Quality images of cats'].filter(c=>cont[c]!==null);
   const all = await Promise.allSettled(cats.map(async c => {
-    const q = new URLSearchParams({action:'query',format:'json',origin:'*',generator:'categorymembers',gcmtitle:'Category:'+c,gcmtype:'file',gcmlimit:'50',prop:'imageinfo',iiprop:'url|mime|size|extmetadata',iiurlwidth:'1920'});
+    const q = new URLSearchParams({action:'query',format:'json',origin:'*',generator:'categorymembers',gcmtitle:'Category:'+c,gcmtype:'file',gcmlimit:'50',prop:'imageinfo',iiprop:'url|mime|size|extmetadata',iiurlwidth:'1920',...cont[c]});
     const d = await J('https://commons.wikimedia.org/w/api.php?'+q);
+    cont[c] = d.continue || null;
     return Object.values(d.query?.pages||{}).flatMap(p => {
       const f = p.imageinfo?.[0];
       if(!f || !/jpeg|png|gif|webp/.test(f.mime) || f.width<800) return [];
@@ -127,19 +135,37 @@ async function wikimedia(){
   }));
   return all.flatMap(r=>r.value||[]);
 }
-const add = items => { const seen = new Set(pool.map(i=>i.url)); const fresh = items.filter(i=>!seen.has(i.url)); pool.push(...fresh); queue = shuffle(queue.concat(fresh.filter(fits))) };
+// A photo can be in both Wikimedia categories, so check each item as it is added
+const add = items => {
+  const have = new Set(pool.map(key));
+  for(const i of items){ if(have.has(key(i))) continue; have.add(key(i)); pool.push(i); if(mode!==3&&fits(i)&&!seen.has(key(i))) queue.splice(Math.random()*(queue.length+1)|0,0,i) }
+};
 function load(){ return filling ||= Promise.allSettled([pixabay,wikimedia].map(f=>f().then(add))).finally(()=>filling=0) }
+const more = () => pages.length>0 || Object.keys(cont).length<2 || Object.values(cont).some(Boolean);
 
 /* Queue */
 function fits(i){
   return (mode!==1||i.type==='image') && (mode!==2||i.type==='video') && (!src||i.source===SOURCES[src].toLowerCase());
 }
+const unseen = () => shuffle(pool.filter(i=>fits(i)&&!seen.has(key(i))));
+// Avoid two in a row from the same author (often near-identical shots)
+function pick(){
+  const last = hist[hist.length-1]?.author, n = queue.findIndex(i=>i.author!==last);
+  return queue.splice(Math.max(n,0),1)[0];
+}
 async function take(){
   if(mode===3 && favs.length){ if(!queue.length) queue=shuffle([...favs]); return fresh(queue.shift()) }
-  if(!queue.length) queue = shuffle(pool.filter(fits));
-  if(!queue.length) await load();
+  if(!queue.length) queue = unseen();
+  while(!queue.length && more()){ await load(); if(!queue.length) queue = unseen() }
+  if(!queue.length){
+    // Everything has been shown: start a new round, holding back the latest ones
+    const all = pool.filter(fits), recent = new Set(hist.slice(-Math.min(20,all.length>>1)).map(key));
+    all.forEach(i=>{ if(!recent.has(key(i))) seen.delete(key(i)) });
+    queue = unseen();
+    if(!pages.length) pages = shuffle([1,2,3,4,5]);
+  }
   if(!queue.length){ toast('Nothing here yet'); queue=shuffle([...pool]) }
-  return queue.shift();
+  return pick();
 }
 // Pixabay file links expire, so saved ones are looked up again by id
 async function fresh(f){
@@ -175,12 +201,13 @@ async function go(dir){
       layer=nxt; nxt=null;
       hist.push(layer.item); if(hist.length>60) hist.shift(); at=hist.length-1;
     }
+    remember(layer.item);
     const old=cur; cur=layer; elapsed=stall=0; credit(layer.item);
     stage.append(layer.el); layer.el.offsetWidth; layer.el.classList.add('on');
     if(old){ old.el.classList.remove('on'); old.m.pause?.(); setTimeout(()=>{old.el.remove(); old.m.removeAttribute('src'); old.m.load?.()},950) }
     if(layer.m.play){ layer.m.muted=muted; if(!paused) play(layer.m) }
     if(layer.bad) setTimeout(()=>go(1),300);
-    else if(at===hist.length-1) take().then(i=>{ if(i&&!nxt) nxt=build(i) });
+    else if(at===hist.length-1) take().then(i=>{ if(i&&!nxt&&(mode===3||fits(i))) nxt=build(i) });
   } finally { busy=false }
 }
 // Source of what is on screen: always visible, opens the original page
