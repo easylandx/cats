@@ -142,8 +142,8 @@ const MODES = ['All','Photos','Videos','Favorites'], SOURCES = ['All','Pixabay',
 // Removed from the slideshow: Dmitry Makeev's hairless kitten photos on Wikimedia
 // and Bernard Gagnon's stone cat fountain spout in Kerman
 const hidden = (author,about) => (/Makeev/i.test(author) && /sph[yi]nx|hairless|peterbald/i.test(about)) || /Ganjali[ _]Khan[ _]Complex,[ _]Kerman[ _]-[ _]fountain/i.test(decodeURIComponent(about||''));
-// ctribeiro's Pixabay videos: banana pieces drawn over the kittens
-const blocked = i => i.source==='pixabay' && i.type==='video' && /^ctribeiro$/i.test(i.author);
+// ctribeiro's Pixabay videos: banana pieces drawn over the kittens. RoyBuri: a red panda, not a cat
+const blocked = i => i.source==='pixabay' && (/^royburi$/i.test(i.author) || (i.type==='video' && /^ctribeiro$/i.test(i.author)));
 let mode=0, src=0, pool=[], queue=[], hist=[], at=-1, cur=null, nxt=null, paused=false, muted=true, elapsed=0, last=0, stall=0, favs=store.get('cats-favs',[]).filter(f=>!blocked(f)).filter(f=>f.source==='pixabay'||(f.source==='wikimedia'&&f.type==='image'&&!hidden(f.author,f.sourceUrl))), lock, filling, toastT;
 
 // Already shown, remembered between visits. Keyed by id because Pixabay file links change
@@ -165,7 +165,7 @@ let pages = shuffle([1,2,3,4,5]);
 const DOGS = /\b(dogs?|doggy|doggie|pupp(y|ies)|pups?|canines?|hounds?|terriers?|retrievers?|spaniels?|poodles?|bulldogs?|labradors?|chihuahuas?|dachshunds?|beagles?|pugs?|husky|huskies|corgis?|rottweilers?|dobermann?s?|dalmatians?|german shepherds?|perros?|cachorros?|chiens?|hunde?|welpen?)\b/i;
 async function pixabay(){
   if(!WORKER_URL || !pages.length) return [];
-  return J(`${WORKER_URL}?v=4&type=all&page=${pages.shift()}`);
+  return J(`${WORKER_URL}?v=5&type=all&page=${pages.shift()}`);
 }
 // Photos only: the Wikimedia video category mixes in old films that are not about cats
 // The whole list of both categories is fetched and shuffled, then details are asked for 50 at a time.
@@ -239,7 +239,7 @@ async function take(){
 // Pixabay file links expire, so saved ones are looked up again by id
 async function fresh(f){
   if(f.source!=='pixabay'||!WORKER_URL) return f;
-  try{ return (await J(`${WORKER_URL}?v=4&type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
+  try{ return (await J(`${WORKER_URL}?v=5&type=${f.type}&id=${f.id}`))[0]||f }catch{ return f }
 }
 
 /* Layers */
