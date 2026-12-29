@@ -50,7 +50,10 @@ body.show #credit,body.show #info,#credit:focus-visible,#info:focus-visible{opac
 #help h2{font-size:15px;margin:16px 0 6px;color:#a35400}
 #help dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px}
 #help dt{font-weight:700}
-#langs{display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px}
+#tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:12px}
+#langs{display:flex;gap:8px;margin-left:auto}
+#wa{display:grid;place-items:center;width:38px;height:38px;border:0;border-radius:50%;background:#25d366;color:#08331a;font:700 13px system-ui,sans-serif;cursor:pointer}
+#wa svg{width:22px;height:22px;fill:currentColor}
 #langs button{display:flex;align-items:center;gap:7px;padding:6px 12px;border:2px solid transparent;border-radius:20px;background:rgba(246,183,60,.22);color:#3b2a10;font:700 13px system-ui,sans-serif;cursor:pointer}
 #langs button[aria-pressed=true]{background:#fff;border-color:#f6b73c}
 #langs svg{width:24px;height:16px;border-radius:3px}
@@ -66,7 +69,10 @@ body.show #credit,body.show #info,#credit:focus-visible,#info:focus-visible{opac
 <div id="hint" class="pill">Tap to pause · Swipe to skip · Double-tap to save · Long-press to share</div>
 <button id="info" type="button" aria-label="Help">i</button>
 <dialog id="help" aria-labelledby="help-title">
+<div id="tools">
+<button id="wa" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg></button>
 <div id="langs" role="group" aria-label="Language / Idioma"><button type="button" data-l="es" lang="es"><svg viewBox="0 0 60 40" aria-hidden="true"><path fill="#aa151b" d="M0 0h60v40H0z"/><path fill="#f1bf00" d="M0 10h60v20H0z"/></svg>ES</button><button type="button" data-l="en"><svg viewBox="0 0 60 40" aria-hidden="true"><path fill="#012169" d="M0 0h60v40H0z"/><path stroke="#fff" stroke-width="8" d="M0 0l60 40M60 0L0 40"/><path stroke="#c8102e" stroke-width="3" d="M0 0l60 40M60 0L0 40"/><path stroke="#fff" stroke-width="13" d="M30 0v40M0 20h60"/><path stroke="#c8102e" stroke-width="8" d="M30 0v40M0 20h60"/></svg>EN</button></div>
+</div>
 <div data-t="en">
 <h1 id="help-title" tabindex="-1" autofocus>How Cats works</h1>
 <p>Cat photos and videos, full screen, one after another. Photos stay for 8 seconds, videos for up to 35.</p>
@@ -280,11 +286,26 @@ function tick(t){
 /* Actions */
 const ES={'Nothing here yet':'Aún no hay nada','Paused':'En pausa','Playing':'Reproduciendo','Release to share':'Suelta para compartir','♥ Saved':'♥ Guardado','Link Copied':'Enlace copiado','Could not share':'No se pudo compartir','No favorites yet':'Aún no hay favoritos','All Media':'Todo','Photos Only':'Solo fotos','Videos Only':'Solo vídeos','Favorites':'Favoritos','Videos come from Pixabay':'Los vídeos vienen de Pixabay','Favorites use all sources':'Favoritos usa todas las fuentes','Pixabay Only':'Solo Pixabay','Wikimedia Only':'Solo Wikimedia','All Sources':'Todas las fuentes','Muted':'Sin sonido','Sound On':'Con sonido'};
 let lang=store.get('cats-lang',/^es/i.test(navigator.language)?'es':'en');
+/* WhatsApp opener, same as Smile */
+const openLink = href => { const a = document.createElement("a"); a.href = href; a.target = "_blank"; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove(); };
+// opens WhatsApp straight away: app scheme on phones, WhatsApp Web on computers (no wa.me landing page)
+const openWhatsApp = text => {
+  const q = encodeURIComponent(text), ua = navigator.userAgent;
+  const android = /Android/i.test(ua);
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  const web = "https://wa.me/?text=" + q;
+  if (android) location.href = "intent://send?text=" + q + "#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=" + encodeURIComponent(web) + ";end"; // straight into the app, wa.me only if it is not installed
+  else if (ios) location.href = "whatsapp://send?text=" + q; // app and Safari: straight to WhatsApp, no web page
+  else openLink("https://web.whatsapp.com/send?text=" + q);
+};
+const INVITE={en:'Just cats, full screen 🐱',es:'Solo gatos, a pantalla completa 🐱'};
+$('wa').addEventListener('click',()=>openWhatsApp(INVITE[lang]+' https://easylandx.github.io/cats/'));
 function setLang(l){
   lang=l; store.set('cats-lang',l); document.documentElement.lang=l;
   for(const d of document.querySelectorAll('[data-t]')) d.hidden=d.dataset.t!==l;
   for(const b of document.querySelectorAll('#langs button')) b.setAttribute('aria-pressed',b.dataset.l===l);
   $('help').setAttribute('aria-labelledby',l==='es'?'help-title-es':'help-title');
+  $('wa').setAttribute('aria-label',l==='es'?'Compartir por WhatsApp':'Share on WhatsApp');
   $('ok').textContent=l==='es'?'Entendido':'Got it';
   $('info').setAttribute('aria-label',l==='es'?'Ayuda':'Help');
   $('hint').textContent=l==='es'?'Toca para pausar · Desliza para saltar · Doble toque para guardar · Mantén pulsado para compartir':'Tap to pause · Swipe to skip · Double-tap to save · Long-press to share';
