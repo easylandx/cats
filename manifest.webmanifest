@@ -2,7 +2,7 @@
  "name": "Cats",
  "short_name": "Cats",
  "description": "Just cats, full screen.",
- "id": "./",
+ "id": "/cats/",
  "start_url": "./",
  "scope": "./",
  "display": "fullscreen",
